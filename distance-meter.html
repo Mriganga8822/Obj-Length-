@@ -1,0 +1,935 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>DistAR — Distance Meter</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Bebas+Neue&family=Inter:wght@300;400;600&display=swap');
+
+  :root {
+    --cyan: #00f5d4;
+    --amber: #ffbe0b;
+    --red: #ff006e;
+    --bg: #050a0f;
+    --panel: rgba(0, 245, 212, 0.06);
+    --border: rgba(0, 245, 212, 0.2);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--cyan);
+    font-family: 'Share Tech Mono', monospace;
+    height: 100dvh;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  #app {
+    position: relative;
+    width: 100%;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── VIDEO LAYER ── */
+  #video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    z-index: 0;
+    opacity: 0;
+    transition: opacity 0.6s ease;
+  }
+  #video.active { opacity: 1; }
+
+  /* ── SCANLINE OVERLAY ── */
+  .scanlines {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 3px,
+      rgba(0,0,0,0.08) 3px,
+      rgba(0,0,0,0.08) 4px
+    );
+  }
+
+  /* ── VIGNETTE ── */
+  .vignette {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 40%, rgba(5,10,15,0.85) 100%);
+  }
+
+  /* ── AR CROSSHAIR ── */
+  #crosshair {
+    position: absolute;
+    z-index: 10;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    transition: top 0.1s, left 0.1s;
+  }
+
+  .crosshair-svg {
+    width: 64px;
+    height: 64px;
+    filter: drop-shadow(0 0 6px var(--cyan));
+    animation: pulse 2s ease-in-out infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.7; transform: scale(0.95); }
+  }
+
+  /* ── MEASUREMENT LINE ── */
+  #measure-canvas {
+    position: absolute;
+    inset: 0;
+    z-index: 8;
+    pointer-events: none;
+  }
+
+  /* ── TOP HUD ── */
+  #hud-top {
+    position: absolute;
+    top: 0;
+    left: 0; right: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 20px 24px 12px;
+    background: linear-gradient(to bottom, rgba(5,10,15,0.9) 0%, transparent 100%);
+  }
+
+  .logo {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 28px;
+    letter-spacing: 3px;
+    color: var(--cyan);
+    text-shadow: 0 0 20px var(--cyan);
+  }
+  .logo span { color: var(--amber); }
+
+  .status-pill {
+    font-size: 10px;
+    letter-spacing: 2px;
+    padding: 5px 12px;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    background: var(--panel);
+    backdrop-filter: blur(8px);
+    color: var(--cyan);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--cyan);
+    box-shadow: 0 0 6px var(--cyan);
+    animation: blink 1.5s ease-in-out infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+
+  /* ── BOTTOM PANEL ── */
+  #hud-bottom {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    z-index: 20;
+    padding: 20px 24px 36px;
+    background: linear-gradient(to top, rgba(5,10,15,0.95) 0%, transparent 100%);
+  }
+
+  /* Distance display */
+  #distance-display {
+    text-align: center;
+    margin-bottom: 20px;
+  }
+
+  .dist-label {
+    font-size: 10px;
+    letter-spacing: 4px;
+    color: rgba(0,245,212,0.5);
+    margin-bottom: 4px;
+  }
+
+  .dist-value {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 72px;
+    line-height: 1;
+    color: #fff;
+    text-shadow: 0 0 30px var(--cyan), 0 0 60px rgba(0,245,212,0.3);
+    letter-spacing: 2px;
+    transition: all 0.2s;
+  }
+  .dist-value.measuring { color: var(--amber); text-shadow: 0 0 30px var(--amber); }
+
+  .dist-unit {
+    font-size: 18px;
+    color: var(--cyan);
+    letter-spacing: 3px;
+  }
+
+  /* Unit toggle */
+  #unit-toggle {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    margin-bottom: 20px;
+  }
+
+  .unit-btn {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 2px;
+    padding: 6px 18px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: transparent;
+    color: rgba(0,245,212,0.5);
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .unit-btn.active {
+    background: rgba(0,245,212,0.12);
+    border-color: var(--cyan);
+    color: var(--cyan);
+    box-shadow: 0 0 12px rgba(0,245,212,0.2);
+  }
+
+  /* Controls */
+  #controls {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .btn {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 2px;
+    padding: 12px 20px;
+    border-radius: 6px;
+    border: none;
+    cursor: pointer;
+    transition: all 0.2s;
+    text-transform: uppercase;
+  }
+
+  .btn-primary {
+    background: var(--cyan);
+    color: var(--bg);
+    font-weight: bold;
+    box-shadow: 0 0 20px rgba(0,245,212,0.4);
+    flex: 1;
+    max-width: 180px;
+    padding: 16px;
+    font-size: 13px;
+  }
+  .btn-primary:hover { box-shadow: 0 0 30px rgba(0,245,212,0.6); transform: translateY(-1px); }
+  .btn-primary:active { transform: translateY(0); }
+  .btn-primary.measuring {
+    background: var(--amber);
+    box-shadow: 0 0 20px rgba(255,190,11,0.5);
+  }
+
+  .btn-secondary {
+    background: var(--panel);
+    color: var(--cyan);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(8px);
+  }
+  .btn-secondary:hover { background: rgba(0,245,212,0.1); }
+
+  /* ── CORNER BRACKETS ── */
+  .bracket {
+    position: absolute;
+    z-index: 5;
+    width: 28px; height: 28px;
+    pointer-events: none;
+    opacity: 0.6;
+  }
+  .bracket::before, .bracket::after {
+    content: '';
+    position: absolute;
+    background: var(--cyan);
+    box-shadow: 0 0 6px var(--cyan);
+  }
+  .bracket::before { width: 2px; height: 100%; }
+  .bracket::after { width: 100%; height: 2px; }
+
+  /* Positions */
+  .br-tl { top: 80px; left: 20px; }
+  .br-tl::before { top: 0; left: 0; }
+  .br-tl::after { top: 0; left: 0; }
+
+  .br-tr { top: 80px; right: 20px; }
+  .br-tr::before { top: 0; right: 0; left: auto; }
+  .br-tr::after { top: 0; right: 0; }
+
+  .br-bl { bottom: 200px; left: 20px; }
+  .br-bl::before { bottom: 0; top: auto; left: 0; }
+  .br-bl::after { bottom: 0; left: 0; }
+
+  .br-br { bottom: 200px; right: 20px; }
+  .br-br::before { bottom: 0; top: auto; right: 0; left: auto; }
+  .br-br::after { bottom: 0; right: 0; }
+
+  /* ── POINTS MARKERS ── */
+  .point-marker {
+    position: absolute;
+    z-index: 9;
+    width: 16px; height: 16px;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    animation: markerPop 0.3s ease-out;
+  }
+  .point-marker.start { background: var(--cyan); box-shadow: 0 0 12px var(--cyan); }
+  .point-marker.end { background: var(--amber); box-shadow: 0 0 12px var(--amber); }
+
+  @keyframes markerPop {
+    0% { transform: translate(-50%,-50%) scale(0); opacity: 0; }
+    70% { transform: translate(-50%,-50%) scale(1.3); }
+    100% { transform: translate(-50%,-50%) scale(1); opacity: 1; }
+  }
+
+  /* ── INSTRUCTION OVERLAY ── */
+  #instructions {
+    position: absolute;
+    z-index: 15;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    pointer-events: none;
+    margin-top: 60px;
+  }
+
+  .inst-text {
+    font-size: 11px;
+    letter-spacing: 3px;
+    color: rgba(0,245,212,0.6);
+    padding: 8px 20px;
+    border: 1px solid rgba(0,245,212,0.2);
+    border-radius: 4px;
+    background: rgba(5,10,15,0.6);
+    backdrop-filter: blur(4px);
+  }
+
+  /* ── SPLASH SCREEN ── */
+  #splash {
+    position: absolute;
+    inset: 0;
+    z-index: 100;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+    transition: opacity 0.8s ease;
+  }
+  #splash.hidden { opacity: 0; pointer-events: none; }
+
+  .splash-logo {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 64px;
+    letter-spacing: 8px;
+    color: var(--cyan);
+    text-shadow: 0 0 40px var(--cyan);
+    animation: glow 2s ease-in-out infinite;
+  }
+  .splash-logo span { color: var(--amber); }
+
+  @keyframes glow {
+    0%,100% { text-shadow: 0 0 40px var(--cyan), 0 0 80px rgba(0,245,212,0.3); }
+    50% { text-shadow: 0 0 20px var(--cyan); }
+  }
+
+  .splash-sub {
+    font-size: 11px;
+    letter-spacing: 4px;
+    color: rgba(0,245,212,0.5);
+  }
+
+  .splash-desc {
+    font-family: 'Inter', sans-serif;
+    font-size: 13px;
+    font-weight: 300;
+    color: rgba(255,255,255,0.6);
+    max-width: 280px;
+    text-align: center;
+    line-height: 1.8;
+    letter-spacing: 0.5px;
+  }
+
+  .btn-start {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 13px;
+    letter-spacing: 3px;
+    padding: 16px 48px;
+    background: transparent;
+    border: 1px solid var(--cyan);
+    color: var(--cyan);
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.3s;
+    text-transform: uppercase;
+    position: relative;
+    overflow: hidden;
+  }
+  .btn-start::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--cyan);
+    transform: translateX(-100%);
+    transition: transform 0.3s ease;
+    z-index: -1;
+  }
+  .btn-start:hover { color: var(--bg); box-shadow: 0 0 30px rgba(0,245,212,0.4); }
+  .btn-start:hover::before { transform: translateX(0); }
+
+  /* ── HOW-IT-WORKS NOTE ── */
+  .method-note {
+    font-size: 10px;
+    letter-spacing: 1.5px;
+    color: rgba(0,245,212,0.35);
+    max-width: 300px;
+    text-align: center;
+    line-height: 1.8;
+    font-family: 'Inter', sans-serif;
+  }
+
+  /* ── HISTORY PANEL ── */
+  #history-panel {
+    position: absolute;
+    bottom: 200px;
+    right: 16px;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 120px;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .hist-item {
+    font-size: 10px;
+    letter-spacing: 2px;
+    color: rgba(0,245,212,0.4);
+    background: rgba(5,10,15,0.7);
+    border: 1px solid rgba(0,245,212,0.15);
+    padding: 4px 10px;
+    border-radius: 3px;
+    backdrop-filter: blur(4px);
+    animation: slideIn 0.3s ease-out;
+    white-space: nowrap;
+  }
+  @keyframes slideIn { from { opacity: 0; transform: translateX(20px); } }
+
+  /* ── NO CAMERA STATE ── */
+  #no-camera {
+    position: absolute;
+    inset: 0;
+    z-index: 50;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    display: none;
+  }
+  .error-icon { font-size: 48px; }
+  .error-msg {
+    font-size: 12px;
+    letter-spacing: 2px;
+    color: var(--red);
+    text-align: center;
+    max-width: 260px;
+    line-height: 1.8;
+  }
+
+  /* Touch tap ripple */
+  .ripple {
+    position: absolute;
+    z-index: 7;
+    border-radius: 50%;
+    border: 2px solid var(--cyan);
+    animation: rippleOut 0.6s ease-out forwards;
+    pointer-events: none;
+    transform: translate(-50%, -50%);
+  }
+  @keyframes rippleOut {
+    0% { width: 0; height: 0; opacity: 1; }
+    100% { width: 80px; height: 80px; opacity: 0; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- SPLASH -->
+  <div id="splash">
+    <div class="splash-logo">DIST<span>AR</span></div>
+    <div class="splash-sub">AUGMENTED DISTANCE METER</div>
+    <div class="splash-desc">
+      Point two locations on your screen to measure the real-world distance between them using your camera.
+    </div>
+    <button class="btn-start" onclick="startApp()">ENABLE CAMERA</button>
+    <div class="method-note">
+      Uses camera perspective + known reference heights to estimate distance.
+      Best accuracy on flat surfaces.
+    </div>
+  </div>
+
+  <!-- NO CAMERA -->
+  <div id="no-camera">
+    <div class="error-icon">📷</div>
+    <div class="error-msg">CAMERA ACCESS DENIED<br>Please allow camera permissions and reload.</div>
+  </div>
+
+  <!-- VIDEO -->
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="measure-canvas"></canvas>
+
+  <!-- OVERLAYS -->
+  <div class="scanlines"></div>
+  <div class="vignette"></div>
+
+  <!-- CORNER BRACKETS -->
+  <div class="bracket br-tl"></div>
+  <div class="bracket br-tr"></div>
+  <div class="bracket br-bl"></div>
+  <div class="bracket br-br"></div>
+
+  <!-- CROSSHAIR -->
+  <div id="crosshair">
+    <svg class="crosshair-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="32" cy="32" r="18" stroke="#00f5d4" stroke-width="1.5" stroke-dasharray="4 4"/>
+      <circle cx="32" cy="32" r="3" fill="#00f5d4"/>
+      <line x1="32" y1="6" x2="32" y2="20" stroke="#00f5d4" stroke-width="1.5"/>
+      <line x1="32" y1="44" x2="32" y2="58" stroke="#00f5d4" stroke-width="1.5"/>
+      <line x1="6" y1="32" x2="20" y2="32" stroke="#00f5d4" stroke-width="1.5"/>
+      <line x1="44" y1="32" x2="58" y2="32" stroke="#00f5d4" stroke-width="1.5"/>
+      <!-- Corner ticks -->
+      <path d="M14 14 L14 20 M14 14 L20 14" stroke="#00f5d4" stroke-width="1.5"/>
+      <path d="M50 14 L50 20 M50 14 L44 14" stroke="#00f5d4" stroke-width="1.5"/>
+      <path d="M14 50 L14 44 M14 50 L20 50" stroke="#00f5d4" stroke-width="1.5"/>
+      <path d="M50 50 L50 44 M50 50 L44 50" stroke="#00f5d4" stroke-width="1.5"/>
+    </svg>
+  </div>
+
+  <!-- HUD TOP -->
+  <div id="hud-top">
+    <div class="logo">DIST<span>AR</span></div>
+    <div class="status-pill">
+      <div class="dot"></div>
+      <span id="status-text">READY</span>
+    </div>
+  </div>
+
+  <!-- INSTRUCTIONS -->
+  <div id="instructions">
+    <div class="inst-text" id="inst-text">TAP TO SET FIRST POINT</div>
+  </div>
+
+  <!-- HISTORY -->
+  <div id="history-panel"></div>
+
+  <!-- HUD BOTTOM -->
+  <div id="hud-bottom">
+    <div id="distance-display">
+      <div class="dist-label">ESTIMATED DISTANCE</div>
+      <div class="dist-value" id="dist-value">—</div>
+      <div class="dist-unit" id="dist-unit">CM</div>
+    </div>
+
+    <div id="unit-toggle">
+      <button class="unit-btn active" onclick="setUnit('cm')">CM</button>
+      <button class="unit-btn" onclick="setUnit('m')">M</button>
+      <button class="unit-btn" onclick="setUnit('ft')">FT</button>
+      <button class="unit-btn" onclick="setUnit('in')">IN</button>
+    </div>
+
+    <div id="controls">
+      <button class="btn btn-secondary" onclick="resetMeasure()">RESET</button>
+      <button class="btn btn-primary" id="main-btn" onclick="handleMainBtn()">SET POINT 1</button>
+      <button class="btn btn-secondary" onclick="flipCamera()">FLIP</button>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ── STATE ──
+let stream = null;
+let facingMode = 'environment';
+let unit = 'cm';
+let state = 'idle'; // idle | point1 | point2 | done
+let pt1 = null, pt2 = null;
+let history = [];
+let animFrame = null;
+
+const video = document.getElementById('video');
+const canvas = document.getElementById('measure-canvas');
+const ctx = canvas.getContext('2d');
+
+// ── CAMERA ──
+async function startApp() {
+  document.getElementById('splash').classList.add('hidden');
+  await initCamera();
+}
+
+async function initCamera() {
+  try {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: false
+    });
+    video.srcObject = stream;
+    video.classList.add('active');
+    resizeCanvas();
+    startDrawLoop();
+    setupTouchEvents();
+  } catch (e) {
+    document.getElementById('no-camera').style.display = 'flex';
+  }
+}
+
+async function flipCamera() {
+  facingMode = facingMode === 'environment' ? 'user' : 'environment';
+  resetMeasure();
+  await initCamera();
+}
+
+function resizeCanvas() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+
+window.addEventListener('resize', resizeCanvas);
+
+// ── TOUCH / CLICK EVENTS ──
+function setupTouchEvents() {
+  canvas.addEventListener('click', onTap);
+  canvas.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    const t = e.touches[0];
+    onTap({ clientX: t.clientX, clientY: t.clientY });
+  }, { passive: false });
+}
+
+function onTap(e) {
+  const x = e.clientX, y = e.clientY;
+  spawnRipple(x, y);
+
+  if (state === 'idle' || state === 'done') {
+    pt1 = { x, y };
+    pt2 = null;
+    state = 'point1';
+    updateUI();
+  } else if (state === 'point1') {
+    pt2 = { x, y };
+    state = 'done';
+    computeDistance();
+    updateUI();
+  }
+}
+
+// ── MAIN BUTTON ──
+function handleMainBtn() {
+  if (state === 'idle' || state === 'done') {
+    // Same as first tap — place at center
+    pt1 = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    pt2 = null;
+    state = 'point1';
+  } else if (state === 'point1') {
+    pt2 = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    state = 'done';
+    computeDistance();
+  }
+  updateUI();
+}
+
+function resetMeasure() {
+  pt1 = null; pt2 = null;
+  state = 'idle';
+  document.getElementById('dist-value').textContent = '—';
+  document.getElementById('dist-value').className = 'dist-value';
+  updateUI();
+}
+
+// ── DISTANCE ESTIMATION ──
+// Approach: pixel-based perspective estimation
+// We use the y-position of points relative to horizon (screen center) to
+// estimate depth, then compute real-world distance from pixel distance.
+// This is a simplified monocular depth estimation — gives reasonable results
+// for objects on flat surfaces viewed from eye level.
+//
+// Key formula:
+//   Real distance ≈ (focal_length_px * known_height) / pixel_height
+// We estimate using the angular position approach:
+//   depth_px = |y - horizon_y|
+//   scale = screenH / (2 * tan(fov/2))
+//   real_dist_m = depth_px_avg / scale * avg_depth_factor
+
+const ASSUMED_FOV_DEG = 65; // typical phone FOV
+const ASSUMED_HEIGHT_CM = 150; // assume phone held ~1.5m above ground
+
+function computeDistance() {
+  if (!pt1 || !pt2) return;
+
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const fovRad = (ASSUMED_FOV_DEG * Math.PI) / 180;
+  // Focal length in pixels (vertical)
+  const focalPx = H / (2 * Math.tan(fovRad / 2));
+
+  // Horizon line = vertical center of screen
+  const horizon = H / 2;
+
+  // Angular depth for each point: how far below horizon
+  // More below horizon = closer to camera
+  function depthFromY(y) {
+    const dy = y - horizon; // positive = below horizon = closer
+    if (dy <= 0) return Infinity; // above horizon = sky
+    // angle below horizon
+    const angle = Math.atan(dy / focalPx);
+    // distance along ground in cm
+    // camera is at ASSUMED_HEIGHT_CM above ground
+    return ASSUMED_HEIGHT_CM / Math.tan(angle);
+  }
+
+  const d1 = depthFromY(pt1.y); // cm from camera for pt1
+  const d2 = depthFromY(pt2.y); // cm from camera for pt2
+
+  // Horizontal pixel offset → real-world X offset
+  // x_real = (px - cx) * depth / focal
+  const cx = W / 2;
+  const x1_real = ((pt1.x - cx) / focalPx) * d1;
+  const x2_real = ((pt2.x - cx) / focalPx) * d2;
+
+  // 3D distance
+  const dx = x2_real - x1_real;
+  const dy = d2 - d1;
+  const distCm = Math.sqrt(dx * dx + dy * dy);
+
+  displayDistance(distCm);
+  addHistory(distCm);
+}
+
+// ── DISPLAY ──
+const CONVERT = {
+  cm: v => v.toFixed(1) + ' cm',
+  m: v => (v / 100).toFixed(2) + ' m',
+  ft: v => (v / 30.48).toFixed(2) + ' ft',
+  in: v => (v / 2.54).toFixed(1) + ' in'
+};
+
+function displayDistance(cm) {
+  const el = document.getElementById('dist-value');
+  const unitEl = document.getElementById('dist-unit');
+
+  const formatted = CONVERT[unit](cm);
+  const parts = formatted.split(' ');
+  el.textContent = parts[0];
+  unitEl.textContent = parts[1].toUpperCase();
+  el.classList.add('measuring');
+}
+
+function setUnit(u) {
+  unit = u;
+  document.querySelectorAll('.unit-btn').forEach(b => b.classList.remove('active'));
+  event.target.classList.add('active');
+  document.getElementById('dist-unit').textContent = u.toUpperCase();
+
+  // recompute if we have points
+  if (state === 'done') computeDistance();
+}
+
+// ── HISTORY ──
+function addHistory(cm) {
+  const val = CONVERT[unit](cm);
+  history.unshift(val);
+  if (history.length > 3) history.pop();
+  renderHistory();
+}
+
+function renderHistory() {
+  const panel = document.getElementById('history-panel');
+  panel.innerHTML = history.map((v, i) =>
+    `<div class="hist-item" style="opacity:${1 - i * 0.3}">${v}</div>`
+  ).join('');
+}
+
+// ── UI STATE ──
+function updateUI() {
+  const btn = document.getElementById('main-btn');
+  const inst = document.getElementById('inst-text');
+  const status = document.getElementById('status-text');
+
+  if (state === 'idle') {
+    btn.textContent = 'SET POINT 1';
+    btn.className = 'btn btn-primary';
+    inst.textContent = 'TAP SCREEN TO SET FIRST POINT';
+    status.textContent = 'READY';
+  } else if (state === 'point1') {
+    btn.textContent = 'SET POINT 2';
+    btn.className = 'btn btn-primary measuring';
+    inst.textContent = 'TAP SCREEN TO SET SECOND POINT';
+    status.textContent = 'POINT 1 SET';
+  } else if (state === 'done') {
+    btn.textContent = 'NEW MEASURE';
+    btn.className = 'btn btn-primary';
+    inst.textContent = 'TAP RESET OR START NEW MEASUREMENT';
+    status.textContent = 'MEASURED';
+  }
+}
+
+// ── DRAW LOOP ──
+function startDrawLoop() {
+  if (animFrame) cancelAnimationFrame(animFrame);
+  function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (pt1) drawPoint(pt1, '#00f5d4', 'A');
+    if (pt2) drawPoint(pt2, '#ffbe0b', 'B');
+    if (pt1 && pt2) drawLine(pt1, pt2);
+
+    animFrame = requestAnimationFrame(draw);
+  }
+  draw();
+}
+
+function drawPoint(p, color, label) {
+  // Outer ring
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 16, 0, Math.PI * 2);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.shadowBlur = 12;
+  ctx.shadowColor = color;
+  ctx.stroke();
+
+  // Inner dot
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+
+  // Label
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = color;
+  ctx.font = 'bold 11px "Share Tech Mono"';
+  ctx.letterSpacing = '2px';
+  ctx.fillText(label, p.x + 20, p.y - 12);
+
+  // Crosshair ticks
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.shadowBlur = 6;
+  ctx.shadowColor = color;
+  const size = 8, gap = 18;
+  // top
+  ctx.beginPath(); ctx.moveTo(p.x, p.y - gap); ctx.lineTo(p.x, p.y - gap - size); ctx.stroke();
+  // bottom
+  ctx.beginPath(); ctx.moveTo(p.x, p.y + gap); ctx.lineTo(p.x, p.y + gap + size); ctx.stroke();
+  // left
+  ctx.beginPath(); ctx.moveTo(p.x - gap, p.y); ctx.lineTo(p.x - gap - size, p.y); ctx.stroke();
+  // right
+  ctx.beginPath(); ctx.moveTo(p.x + gap, p.y); ctx.lineTo(p.x + gap + size, p.y); ctx.stroke();
+  ctx.shadowBlur = 0;
+}
+
+function drawLine(a, b) {
+  const midX = (a.x + b.x) / 2;
+  const midY = (a.y + b.y) / 2;
+
+  // Dashed line
+  ctx.setLineDash([6, 4]);
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y);
+  ctx.lineTo(b.x, b.y);
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.shadowBlur = 8;
+  ctx.shadowColor = '#fff';
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.shadowBlur = 0;
+
+  // Midpoint badge
+  const dist = document.getElementById('dist-value').textContent;
+  const unit = document.getElementById('dist-unit').textContent;
+  if (dist !== '—') {
+    const txt = dist + ' ' + unit;
+    const tw = ctx.measureText(txt).width + 24;
+
+    ctx.fillStyle = 'rgba(5,10,15,0.85)';
+    ctx.strokeStyle = 'rgba(0,245,212,0.4)';
+    ctx.lineWidth = 1;
+    roundRect(ctx, midX - tw/2, midY - 13, tw, 26, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#fff';
+    ctx.font = '11px "Share Tech Mono"';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(txt, midX, midY);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  }
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+// ── RIPPLE ──
+function spawnRipple(x, y) {
+  const r = document.createElement('div');
+  r.className = 'ripple';
+  r.style.left = x + 'px';
+  r.style.top = y + 'px';
+  document.getElementById('app').appendChild(r);
+  setTimeout(() => r.remove(), 600);
+}
+
+// ── INIT ──
+resizeCanvas();
+</script>
+</body>
+</html>
